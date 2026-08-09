@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>時計表示（左右2つ・連動設定対応）</title>
+<link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+<style>
+  body {
+    font-family: "Inter", sans-serif;
+    text-align: center;
+    background-color: #ffffff;
+    overscroll-behavior-y: none; /* スワイプ時の余計な動きを防ぐ */
+  }
+
+  .clock-svg-container {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    width: 100%;
+  }
+
+  .clock-svg-container svg {
+    width: 100%;
+    max-width: 240px;
+    height: auto;
+    touch-action: none; /* 時計上でのスクロール・ズームを無効化 */
+    cursor: pointer;
+    border-radius: 50%;
+  }
+
+  /* ドラムロールUI。 touch-action: none でスクロールを完全に防ぐ */
+  .drum-roll {
+    mask-image: linear-gradient(to bottom, transparent 0%, black 25%, black 75%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 25%, black 75%, transparent 100%);
+    touch-action: none; 
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* タッチ時のグレーのハイライトを消す */
+  .no-tap-highlight {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* ===== 時計を左右に並べるレイアウト ===== */
+  .clocks-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 240px; /* 時計1個ぶん(最大240px)の間隔 */
+    row-gap: 24px; /* 画面が狭くて縦に並ぶときは、間隔を詰める */
+    width: 100%;
+  }
+  .clock-column {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    flex: 0 1 240px;
+    max-width: 260px;
+    min-width: 200px;
+  }
+
+  /* ===== ポップアップ共通(使い方／設定) ===== */
+  #howto-overlay, #settings-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.35);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+    touch-action: none;
+  }
+  #settings-overlay { display: none; z-index: 45; }
+  #settings-overlay.open { display: flex; }
+  #howto-overlay.closed { display: none; }
+
+  #howto-modal, #settings-panel {
+    background: #ffffff;
+    border-radius: 16px;
+    padding: 20px 22px;
+    max-width: 320px;
+    width: 88%;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.2);
+    text-align: left;
+    touch-action: auto;
+  }
+  #howto-modal h2, #settings-panel h2 {
+    font-size: 16px;
+    font-weight: bold;
+    color: #222;
+    margin-bottom: 12px;
+  }
+  #howto-modal p {
+    font-size: 14px;
+    line-height: 1.8;
+    color: #333;
+    margin: 0 0 6px 0;
+  }
+  #howto-close, #settings-close {
+    margin-top: 14px;
+    width: 100%;
+    min-height: 44px;
+    border-radius: 10px;
+    background: #f3f4f6;
+    border: 1px solid #d1d5db;
+    font-size: 15px;
+    color: #333;
+    touch-action: manipulation;
+  }
+  #howto-close:active, #settings-close:active {
+    background: #e5e7eb;
+  }
+
+  /* ===== 設定パネルの中身 ===== */
+  .settings-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    margin-bottom: 8px;
+  }
+  .settings-row span {
+    font-size: 14px;
+    color: #333;
+  }
+
+  .toggle-switch {
+    position: relative;
+    width: 52px;
+    height: 30px;
+    flex-shrink: 0;
+  }
+  .toggle-switch input {
+    opacity: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    position: absolute;
+    z-index: 2;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .toggle-switch .track {
+    position: absolute;
+    inset: 0;
+    background: #d1d5db;
+    border-radius: 999px;
+    transition: background-color 0.15s ease;
+  }
+  .toggle-switch .thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 24px;
+    height: 24px;
+    background: #ffffff;
+    border-radius: 50%;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+    transition: transform 0.15s ease;
+  }
+  .toggle-switch input:checked ~ .track { background: #4ade80; }
+  .toggle-switch input:checked ~ .thumb { transform: translateX(22px); }
+
+  .value-stepper {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .stepper-btn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    border-radius: 8px;
+    background: #f3f4f6;
+    border: 1px solid #d1d5db;
+    font-size: 15px;
+    color: #333;
+    touch-action: manipulation;
+  }
+  .stepper-btn:active { background: #e5e7eb; }
+  .stepper-btn:disabled { opacity: 0.4; }
+  .stepper-input {
+    width: 60px;
+    height: 36px;
+    text-align: center;
+    font-size: 15px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+  }
+  .stepper-input:disabled { opacity: 0.5; background: #f3f4f6; }
+
+  /* ===== 左上の操作ボタン群（枠なし・控えめ） ===== */
+  #digital-toggle-btn, #settings-btn {
+    position: fixed;
+    left: 10px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    background: transparent;
+    border: none;
+    line-height: 1;
+    color: rgba(120,120,120,0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+    z-index: 20;
+  }
+  #digital-toggle-btn {
+    top: 60px;
+    font-size: 26px;
+    font-weight: bold;
+  }
+  #settings-btn {
+    top: 10px;
+    font-size: 22px;
+  }
+  #digital-toggle-btn:active, #settings-btn:active {
+    color: rgba(90,90,90,0.8);
+  }
+</style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen select-none">
+
+<!-- 使い方ポップアップ（最初に一度だけ表示） -->
+<div id="howto-overlay">
+  <div id="howto-modal">
+    <h2>つかいかた</h2>
+    <p>・アナログ時計は、針を指でドラッグすると時刻を変更できます。</p>
+    <p>・デジタル表示は、数字を上下になぞる、またはタップすると時・分を変更できます。</p>
+    <p>・画面左上の「－」ボタンで、デジタル表示の表示・非表示を切り替えられます。</p>
+    <p>・時計は左右に2つあり、初期状態では別々に動きます。左上の歯車ボタンから「連動」をオンにすると、設定した時差を保ったまま、左右どちらを動かしてももう一方も一緒に動きます。</p>
+    <button id="howto-close" class="no-tap-highlight">閉じる</button>
+  </div>
+</div>
+
+<!-- 左上の操作ボタン -->
+<button id="digital-toggle-btn" class="no-tap-highlight" aria-label="デジタル表示の切り替え">－</button>
+<button id="settings-btn" class="no-tap-highlight" aria-label="設定">⚙️</button>
+
+<!-- 設定パネル -->
+<div id="settings-overlay">
+  <div id="settings-panel">
+    <h2>設定</h2>
+    <div class="settings-row">
+      <span>左右を連動させる</span>
+      <label class="toggle-switch">
+        <input type="checkbox" id="link-toggle">
+        <span class="track"></span>
+        <span class="thumb"></span>
+      </label>
+    </div>
+    <div class="settings-row">
+      <span>時差（分）</span>
+      <div class="value-stepper">
+        <button id="offset-sign" class="stepper-btn no-tap-highlight" aria-label="時差の前後を切り替え">後</button>
+        <button id="offset-down" class="stepper-btn no-tap-highlight" aria-label="時差を減らす">▽</button>
+        <input type="number" id="offset-input" value="0" class="stepper-input">
+        <button id="offset-up" class="stepper-btn no-tap-highlight" aria-label="時差を増やす">△</button>
+      </div>
+    </div>
+    <button id="settings-close" class="no-tap-highlight">閉じる</button>
+  </div>
+</div>
+
+<div id="app" class="p-4 w-full flex flex-col items-center">
+
+  <div class="clocks-row">
+
+    <!-- 左の時計 -->
+    <div class="clock-column">
+      <div id="left-clock-svg-container" class="clock-svg-container"></div>
+      <div id="left-digital-clock" class="digital-clock-block flex items-center justify-center space-x-2 mt-2">
+        <div class="drum-roll flex flex-col items-center justify-center h-20 w-12 no-tap-highlight cursor-pointer" id="left-hour-column">
+          <div id="left-hour-prev" class="text-sm text-gray-300 py-1">5</div>
+          <div id="left-hour-curr" class="text-3xl font-bold text-gray-800 py-1">6</div>
+          <div id="left-hour-next" class="text-sm text-gray-300 py-1">7</div>
+        </div>
+        <div class="text-2xl font-bold pb-1" style="color:#000;">:</div>
+        <div class="drum-roll flex flex-col items-center justify-center h-20 w-12 no-tap-highlight cursor-pointer" id="left-minute-column">
+          <div id="left-minute-prev" class="text-sm text-gray-300 py-1">29</div>
+          <div id="left-minute-curr" class="text-3xl font-bold text-gray-800 py-1">30</div>
+          <div id="left-minute-next" class="text-sm text-gray-300 py-1">31</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右の時計 -->
+    <div class="clock-column">
+      <div id="right-clock-svg-container" class="clock-svg-container"></div>
+      <div id="right-digital-clock" class="digital-clock-block flex items-center justify-center space-x-2 mt-2">
+        <div class="drum-roll flex flex-col items-center justify-center h-20 w-12 no-tap-highlight cursor-pointer" id="right-hour-column">
+          <div id="right-hour-prev" class="text-sm text-gray-300 py-1">5</div>
+          <div id="right-hour-curr" class="text-3xl font-bold text-gray-800 py-1">6</div>
+          <div id="right-hour-next" class="text-sm text-gray-300 py-1">7</div>
+        </div>
+        <div class="text-2xl font-bold pb-1" style="color:#000;">:</div>
+        <div class="drum-roll flex flex-col items-center justify-center h-20 w-12 no-tap-highlight cursor-pointer" id="right-minute-column">
+          <div id="right-minute-prev" class="text-sm text-gray-300 py-1">29</div>
+          <div id="right-minute-curr" class="text-3xl font-bold text-gray-800 py-1">30</div>
+          <div id="right-minute-next" class="text-sm text-gray-300 py-1">31</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+</div>
+
+<script>
+  // ダブルタップによる意図しないズームを強制ブロックするハック
+  let lastTouchEnd = 0;
+  document.addEventListener('touchend', (event) => {
+    const now = (new Date()).getTime();
+    if (now - lastTouchEnd <= 300) {
+      event.preventDefault();
+    }
+    lastTouchEnd = now;
+  }, { passive: false });
+
+  const svgNS = "http://www.w3.org/2000/svg";
+  const radius = 95;
+  const centerX = 115;
+  const centerY = 115;
+
+  // ===== 状態管理 =====
+  const state = {
+    left: { hour: 6, minute: 30 },
+    right: { hour: 6, minute: 30 },
+    linked: false,
+    offsetMinutes: 0 // 右 = 左 + offsetMinutes（連動時）
+  };
+
+  const analogClocks = {}; // side -> { updateHands(hour, minute) }
+
+  function totalMinutesOf(hour, minute) {
+    return hour * 60 + minute;
+  }
+
+  function fromTotalMinutes(total) {
+    const t = ((total % 1440) + 1440) % 1440;
+    return { hour: Math.floor(t / 60), minute: t % 60 };
+  }
+
+  // 時刻を設定し、連動オンなら反対側にも反映する
+  function setClockTime(side, hour, minute, propagate = true) {
+    state[side].hour = hour;
+    state[side].minute = minute;
+    updateDigitalDisplay(side);
+    if (analogClocks[side]) analogClocks[side].updateHands(hour, minute);
+
+    if (propagate && state.linked) {
+      const other = side === 'left' ? 'right' : 'left';
+      let otherTotal;
+      if (side === 'left') {
+        otherTotal = totalMinutesOf(hour, minute) + state.offsetMinutes;
+      } else {
+        otherTotal = totalMinutesOf(hour, minute) - state.offsetMinutes;
+      }
+      const ot = fromTotalMinutes(otherTotal);
+      state[other].hour = ot.hour;
+      state[other].minute = ot.minute;
+      updateDigitalDisplay(other);
+      if (analogClocks[other]) analogClocks[other].updateHands(ot.hour, ot.minute);
+    }
+  }
+
+  function updateDigitalDisplay(side) {
+    const hour = state[side].hour;
+    const minute = state[side].minute;
+
+    const hPrev = (hour - 1 + 24) % 24;
+    const hNext = (hour + 1) % 24;
+    document.getElementById(side + '-hour-prev').textContent = String(hPrev);
+    document.getElementById(side + '-hour-curr').textContent = String(hour);
+    document.getElementById(side + '-hour-next').textContent = String(hNext);
+
+    const mPrev = (minute - 1 + 60) % 60;
+    const mNext = (minute + 1) % 60;
+    document.getElementById(side + '-minute-prev').textContent = String(mPrev).padStart(2, '0');
+    document.getElementById(side + '-minute-curr').textContent = String(minute).padStart(2, '0');
+    document.getElementById(side + '-minute-next').textContent = String(mNext).padStart(2, '0');
+  }
+
+  // ===== アナログ時計の作成 =====
+  function createAnalogClock(side) {
+    const container = document.getElementById(side + '-clock-svg-container');
+
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", "0 0 230 230");
+    svg.setAttribute("width", "230");
+    svg.setAttribute("height", "230");
+    svg.setAttribute("class", "bg-white no-tap-highlight");
+
+    // 外円
+    const circle = document.createElementNS(svgNS, "circle");
+    circle.setAttribute("cx", centerX);
+    circle.setAttribute("cy", centerY);
+    circle.setAttribute("r", radius);
+    circle.setAttribute("stroke", "black");
+    circle.setAttribute("stroke-width", "3");
+    circle.setAttribute("fill", "white");
+    svg.appendChild(circle);
+
+    // 文字盤の数字
+    for (let i = 1; i <= 12; i++) {
+      const angle = (i * 30 - 90) * Math.PI / 180;
+      const x = centerX + (radius - 24) * Math.cos(angle);
+      const y = centerY + (radius - 24) * Math.sin(angle) + 5;
+      const text = document.createElementNS(svgNS, "text");
+      text.setAttribute("x", x);
+      text.setAttribute("y", y);
+      text.setAttribute("text-anchor", "middle");
+      text.setAttribute("font-size", "17");
+      text.setAttribute("fill", "#333");
+      text.setAttribute("pointer-events", "none");
+      text.textContent = i;
+      svg.appendChild(text);
+    }
+
+    // 分目盛り
+    for (let i = 0; i < 60; i++) {
+      const angle = (i * 6 - 90) * Math.PI / 180;
+      const innerRadius = (i % 5 === 0) ? radius - 12 : radius - 6;
+      const outerX = centerX + radius * Math.cos(angle);
+      const outerY = centerY + radius * Math.sin(angle);
+      const innerX = centerX + innerRadius * Math.cos(angle);
+      const innerY = centerY + innerRadius * Math.sin(angle);
+
+      const line = document.createElementNS(svgNS, "line");
+      line.setAttribute("x1", innerX);
+      line.setAttribute("y1", innerY);
+      line.setAttribute("x2", outerX);
+      line.setAttribute("y2", outerY);
+      line.setAttribute("stroke", "black");
+      line.setAttribute("stroke-width", (i % 5 === 0) ? 2 : 1);
+      line.setAttribute("pointer-events", "none");
+      svg.appendChild(line);
+    }
+
+    // 時針
+    const hourHand = document.createElementNS(svgNS, "line");
+    hourHand.setAttribute("x1", centerX);
+    hourHand.setAttribute("y1", centerY);
+    hourHand.setAttribute("stroke", "#333");
+    hourHand.setAttribute("stroke-width", 5);
+    hourHand.setAttribute("stroke-linecap", "round");
+    hourHand.setAttribute("pointer-events", "none");
+    svg.appendChild(hourHand);
+
+    // 分針
+    const minuteHand = document.createElementNS(svgNS, "line");
+    minuteHand.setAttribute("x1", centerX);
+    minuteHand.setAttribute("y1", centerY);
+    minuteHand.setAttribute("stroke", "#333");
+    minuteHand.setAttribute("stroke-width", 3);
+    minuteHand.setAttribute("stroke-linecap", "round");
+    minuteHand.setAttribute("pointer-events", "none");
+    svg.appendChild(minuteHand);
+
+    // 中心点
+    const centerDot = document.createElementNS(svgNS, "circle");
+    centerDot.setAttribute("cx", centerX);
+    centerDot.setAttribute("cy", centerY);
+    centerDot.setAttribute("r", 5);
+    centerDot.setAttribute("fill", "#333");
+    centerDot.setAttribute("pointer-events", "none");
+    svg.appendChild(centerDot);
+
+    container.appendChild(svg);
+
+    let isDragging = false;
+    let previousMinute = null;
+
+    function updateHands(hour, minute) {
+      const hourAngle = ((hour % 12) + minute / 60) * 30 - 90;
+      const hourX = centerX + (radius * 0.5) * Math.cos(hourAngle * Math.PI / 180);
+      const hourY = centerY + (radius * 0.5) * Math.sin(hourAngle * Math.PI / 180);
+      hourHand.setAttribute("x2", hourX);
+      hourHand.setAttribute("y2", hourY);
+
+      const minuteAngle = minute * 6 - 90;
+      const minuteX = centerX + (radius * 0.75) * Math.cos(minuteAngle * Math.PI / 180);
+      const minuteY = centerY + (radius * 0.75) * Math.sin(minuteAngle * Math.PI / 180);
+      minuteHand.setAttribute("x2", minuteX);
+      minuteHand.setAttribute("y2", minuteY);
+    }
+
+    function computeFromPointer(e) {
+      e.preventDefault();
+      const pt = svg.createSVGPoint();
+      pt.x = e.clientX;
+      pt.y = e.clientY;
+      const loc = pt.matrixTransform(svg.getScreenCTM().inverse());
+
+      const dx = loc.x - centerX;
+      const dy = loc.y - centerY;
+
+      let angle = Math.atan2(dy, dx) * 180 / Math.PI;
+      angle = (angle + 90) % 360;
+      if (angle < 0) angle += 360;
+
+      let newMinute = Math.round(angle / 6) % 60;
+      let hour = state[side].hour;
+
+      if (previousMinute !== null) {
+        if (previousMinute >= 45 && newMinute <= 15) {
+          hour = (hour + 1) % 24;
+        } else if (previousMinute <= 15 && newMinute >= 45) {
+          hour = (hour - 1 + 24) % 24;
+        }
+      }
+      previousMinute = newMinute;
+
+      setClockTime(side, hour, newMinute);
+    }
+
+    svg.addEventListener('pointerdown', (e) => {
+      isDragging = true;
+      svg.setPointerCapture(e.pointerId);
+      computeFromPointer(e);
+    });
+    svg.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      computeFromPointer(e);
+    });
+    const endDrag = (e) => {
+      isDragging = false;
+      previousMinute = null;
+      svg.releasePointerCapture(e.pointerId);
+    };
+    svg.addEventListener('pointerup', endDrag);
+    svg.addEventListener('pointercancel', endDrag);
+
+    return { updateHands };
+  }
+
+  // ===== デジタル時計の「指が外れても追跡する」ドラム操作 =====
+  function setupDrum(columnId, isHour, side) {
+    const el = document.getElementById(columnId);
+    let isDraggingDrum = false;
+    let startY = 0;
+    let accumulatedDelta = 0;
+    let hasMoved = false;
+
+    el.addEventListener('pointerdown', (e) => {
+      isDraggingDrum = true;
+      hasMoved = false;
+      startY = e.clientY;
+      accumulatedDelta = 0;
+      el.setPointerCapture(e.pointerId);
+    });
+
+    el.addEventListener('pointermove', (e) => {
+      if (!isDraggingDrum) return;
+
+      const currentY = e.clientY;
+      const deltaY = currentY - startY;
+      if (Math.abs(deltaY) > 2) hasMoved = true;
+
+      startY = currentY;
+      accumulatedDelta += deltaY;
+
+      if (Math.abs(accumulatedDelta) >= 12) {
+        const steps = Math.floor(Math.abs(accumulatedDelta) / 12);
+        const direction = accumulatedDelta > 0 ? -1 : 1;
+
+        let hour = state[side].hour;
+        let minute = state[side].minute;
+        for (let i = 0; i < steps; i++) {
+          if (isHour) hour = (hour + direction + 24) % 24;
+          else minute = (minute + direction + 60) % 60;
+        }
+
+        accumulatedDelta = accumulatedDelta > 0 ? accumulatedDelta % 12 : -(-accumulatedDelta % 12);
+        setClockTime(side, hour, minute);
+      }
+    });
+
+    const endDrag = (e) => {
+      if (!isDraggingDrum) return;
+      isDraggingDrum = false;
+      el.releasePointerCapture(e.pointerId);
+
+      if (!hasMoved) {
+        const rect = el.getBoundingClientRect();
+        const clickY = e.clientY - rect.top;
+        const goPrev = clickY < rect.height / 2;
+
+        let hour = state[side].hour;
+        let minute = state[side].minute;
+        if (isHour) hour = goPrev ? (hour - 1 + 24) % 24 : (hour + 1) % 24;
+        else minute = goPrev ? (minute - 1 + 60) % 60 : (minute + 1) % 60;
+
+        setClockTime(side, hour, minute);
+      }
+    };
+
+    el.addEventListener('pointerup', endDrag);
+    el.addEventListener('pointercancel', endDrag);
+  }
+
+  // マウスホイールで数字を変える
+  function setupWheel(columnId, isHour, side) {
+    document.getElementById(columnId).addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const direction = e.deltaY > 0 ? 1 : -1;
+      let hour = state[side].hour;
+      let minute = state[side].minute;
+      if (isHour) hour = (hour + direction + 24) % 24;
+      else minute = (minute + direction + 60) % 60;
+      setClockTime(side, hour, minute);
+    }, { passive: false });
+  }
+
+  // ===== デジタル表示の表示・非表示（左右まとめて切り替え） =====
+  function setupDigitalToggle() {
+    const toggleBtn = document.getElementById('digital-toggle-btn');
+    const blocks = document.querySelectorAll('.digital-clock-block');
+    let isVisible = true;
+
+    toggleBtn.addEventListener('click', () => {
+      isVisible = !isVisible;
+      blocks.forEach(el => { el.style.display = isVisible ? 'flex' : 'none'; });
+      toggleBtn.textContent = isVisible ? '－' : '＋';
+      toggleBtn.setAttribute('aria-label', isVisible ? 'デジタル表示をかくす' : 'デジタル表示をだす');
+    });
+  }
+
+  // ===== 使い方ポップアップの開閉 =====
+  function setupHowtoPopup() {
+    const overlay = document.getElementById('howto-overlay');
+    const closeBtn = document.getElementById('howto-close');
+    const closePopup = () => overlay.classList.add('closed');
+
+    closeBtn.addEventListener('click', closePopup);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closePopup();
+    });
+  }
+
+  // ===== 設定パネル（連動・時差） =====
+  function setupSettingsPanel() {
+    const settingsBtn = document.getElementById('settings-btn');
+    const overlay = document.getElementById('settings-overlay');
+    const closeBtn = document.getElementById('settings-close');
+    const linkToggle = document.getElementById('link-toggle');
+    const offsetInput = document.getElementById('offset-input');
+    const offsetUp = document.getElementById('offset-up');
+    const offsetDown = document.getElementById('offset-down');
+    const offsetSign = document.getElementById('offset-sign');
+
+    settingsBtn.addEventListener('click', () => overlay.classList.add('open'));
+    closeBtn.addEventListener('click', () => overlay.classList.remove('open'));
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) overlay.classList.remove('open');
+    });
+
+    // 左の時刻を基準に、右を「左＋時差」に合わせ直す
+    function syncFromLeft() {
+      const otherTotal = totalMinutesOf(state.left.hour, state.left.minute) + state.offsetMinutes;
+      const ot = fromTotalMinutes(otherTotal);
+      state.right.hour = ot.hour;
+      state.right.minute = ot.minute;
+      updateDigitalDisplay('right');
+      if (analogClocks.right) analogClocks.right.updateHands(ot.hour, ot.minute);
+    }
+
+    linkToggle.addEventListener('change', () => {
+      state.linked = linkToggle.checked;
+      offsetInput.disabled = !state.linked;
+      offsetUp.disabled = !state.linked;
+      offsetDown.disabled = !state.linked;
+      offsetSign.disabled = !state.linked;
+      if (state.linked) syncFromLeft();
+    });
+
+    function updateSignLabel() {
+      offsetSign.textContent = state.offsetMinutes < 0 ? '前' : '後';
+    }
+
+    function applyOffset(newValue) {
+      let v = parseInt(newValue, 10);
+      if (isNaN(v)) v = 0;
+      if (v > 1439) v = 1439;
+      if (v < -1439) v = -1439;
+      state.offsetMinutes = v;
+      offsetInput.value = v;
+      updateSignLabel();
+      if (state.linked) syncFromLeft();
+    }
+
+    offsetInput.addEventListener('change', () => applyOffset(offsetInput.value));
+    offsetUp.addEventListener('click', () => applyOffset(state.offsetMinutes + 1));
+    offsetDown.addEventListener('click', () => applyOffset(state.offsetMinutes - 1));
+    offsetSign.addEventListener('click', () => applyOffset(-state.offsetMinutes));
+
+    // 初期状態は連動オフなので、時差の入力は操作できないようにしておく
+    offsetInput.disabled = true;
+    offsetUp.disabled = true;
+    offsetDown.disabled = true;
+    offsetSign.disabled = true;
+  }
+
+  // ===== 初期化 =====
+  window.onload = () => {
+    analogClocks.left = createAnalogClock('left');
+    analogClocks.right = createAnalogClock('right');
+
+    setupDrum('left-hour-column', true, 'left');
+    setupDrum('left-minute-column', false, 'left');
+    setupDrum('right-hour-column', true, 'right');
+    setupDrum('right-minute-column', false, 'right');
+
+    setupWheel('left-hour-column', true, 'left');
+    setupWheel('left-minute-column', false, 'left');
+    setupWheel('right-hour-column', true, 'right');
+    setupWheel('right-minute-column', false, 'right');
+
+    setupDigitalToggle();
+    setupHowtoPopup();
+    setupSettingsPanel();
+
+    updateDigitalDisplay('left');
+    updateDigitalDisplay('right');
+    analogClocks.left.updateHands(state.left.hour, state.left.minute);
+    analogClocks.right.updateHands(state.right.hour, state.right.minute);
+  };
+</script>
+
+</body>
+</html>
